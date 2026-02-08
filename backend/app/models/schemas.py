@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional
+from typing import Optional, Any
 from datetime import datetime
 
 
@@ -20,8 +20,11 @@ class SessionResponse(BaseModel):
     id: str
     user_id: str
     title: str
-    created_at: datetime
-    updated_at: datetime
+    created_at: Any  # Can be datetime or string
+    updated_at: Any  # Can be datetime or string
+
+    class Config:
+        from_attributes = True
 
 
 class Message(BaseModel):
@@ -31,4 +34,7 @@ class Message(BaseModel):
     content: str
     agent_type: Optional[str] = None
     model_used: Optional[str] = None
-    created_at: datetime
+    created_at: Any  # Can be datetime or string
+
+    class Config:
+        from_attributes = True

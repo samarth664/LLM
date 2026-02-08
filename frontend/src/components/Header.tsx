@@ -1,6 +1,7 @@
-import { Menu, Plus } from 'lucide-react'
+import { Menu, Plus } from 'lucide-react';
+import type { HeaderProps } from '../types';
 
-export default function Header({ onNewChat, onToggleSidebar }) {
+export default function Header({ onNewChat, onToggleSidebar }: HeaderProps) {
   return (
     <header className="bg-white border-b px-6 py-4 flex items-center justify-between">
       <div className="flex items-center space-x-4">
@@ -19,7 +20,7 @@ export default function Header({ onNewChat, onToggleSidebar }) {
           </p>
         </div>
       </div>
-      
+
       <button
         onClick={onNewChat}
         className="flex items-center space-x-2 px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
@@ -28,5 +29,5 @@ export default function Header({ onNewChat, onToggleSidebar }) {
         <span>New Chat</span>
       </button>
     </header>
-  )
+  );
 }
