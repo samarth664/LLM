@@ -2,38 +2,44 @@ from typing import Any, Dict, List, Optional
 from app.core.config import settings
 
 
-def generate_chat_title(message: str) -> str:
-    """Generate a short title from the first message using AI"""
+def _call_groq_llm(prompt: str, temperature: float = 0, max_tokens: int = None) -> str:
+    """Helper to call Groq LLM"""
     try:
         from langchain_groq import ChatGroq
         from langchain_core.messages import HumanMessage
         from pydantic import SecretStr
 
         if not settings.GROQ_API_KEY:
-            # Fallback to truncated message
-            return message[:50] + "..." if len(message) > 50 else message
+            return ""
 
         api_key = SecretStr(settings.GROQ_API_KEY)
         llm = ChatGroq(
             api_key=api_key,
             model="llama-3.1-8b-instant",
-            temperature=0
+            temperature=temperature
         )
 
-        prompt = f"""Generate a very short title (3-6 words max) for a chat that starts with this message.
+        response = llm.invoke([HumanMessage(content=prompt)])
+        return str(response.content)
+    except Exception:
+        return ""
+
+
+def generate_chat_title(message: str) -> str:
+    """Generate a short title from the first message using AI"""
+    if not settings.GROQ_API_KEY:
+         return message[:50] + "..." if len(message) > 50 else message
+
+    prompt = f"""Generate a very short title (3-6 words max) for a chat that starts with this message.
 Only respond with the title, nothing else. No quotes, no punctuation at the end.
 
 Message: {message[:500]}
 
 Title:"""
 
-        response = llm.invoke([HumanMessage(content=prompt)])
-        title = str(response.content).strip().strip('"').strip("'")
-        # Limit length
-        return title[:60] if title else message[:50]
-    except Exception:
-        # Fallback to truncated message
-        return message[:50] + "..." if len(message) > 50 else message
+    title = _call_groq_llm(prompt)
+    title = title.strip().strip('"').strip("'")
+    return title[:60] if title else message[:50]
 
 
 class MemoryManager:
@@ -143,6 +149,30 @@ class MemoryManager:
             "title": title
         }).execute()
 
+        # Context Carry-over: Fetch previous session and inject summary
+        try:
+            # Get user's sessions, excluding the one we just created
+            sessions = self.get_user_sessions(user_id)
+            # sessions are ordered by updated_at desc. 
+            # The current one might be in the list if DB is fast enough, or not.
+            # Filter out current session_id just in case
+            previous_sessions = [s for s in sessions if s["id"] != session_id]
+            
+            if previous_sessions:
+                last_session_id = previous_sessions[0]["id"]
+                summary = self.generate_session_summary(last_session_id)
+                
+                if summary:
+                    system_message = f"PREVIOUS CHAT CONTEXT: {summary}\n\nUse this context to inform your responses if relevant, but prioritize the current conversation."
+                    self.add_message(
+                        session_id=session_id,
+                        role="system",
+                        content=system_message,
+                        user_id=user_id
+                    )
+        except Exception as e:
+            print(f"Failed to carry over context: {e}")
+
         return result.data[0]
 
     def delete_session(self, session_id: str) -> bool:
@@ -159,3 +189,23 @@ class MemoryManager:
         # Delete session (messages will cascade delete due to foreign key)
         self._supabase.table("sessions").delete().eq("id", session_id).execute()
         return True
+
+    def generate_session_summary(self, session_id: str) -> str:
+        """Generate a summary of a chat session"""
+        history = self.get_history(session_id)
+        if not history:
+            return ""
+
+        # Format history for LLM
+        conversation_text = ""
+        for msg in history[-10:]: # Limit to last 10 messages to fit context
+            conversation_text += f"{msg['role'].upper()}: {msg['content']}\n"
+
+        prompt = f"""Summarize the following conversation in 2-3 sentences. Capture the main topics discussed and any key user preferences or decisions.
+
+Conversation:
+{conversation_text}
+
+Summary:"""
+
+        return _call_groq_llm(prompt)
