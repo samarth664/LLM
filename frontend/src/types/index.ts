@@ -3,12 +3,22 @@ export interface ChatResponse {
   response: string;
   agent_used: string;
   session_id: string;
-  model?: string;
+  model: string;
+}
+
+// Project Types
+export interface Project {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string;
+  created_at: string;
 }
 
 export interface Session {
   id: string;
   user_id: string;
+  project_id: string;
   title: string;
   created_at: string;
   updated_at: string;
@@ -25,6 +35,22 @@ export interface Message {
   model?: string;
 }
 
+// Document / RAG Types
+export interface ProjectDocument {
+  id: string;
+  project_id: string;
+  filename: string;
+  file_type: string;
+  created_at: string;
+}
+
+export interface UploadResponse {
+  document_id: string;
+  filename: string;
+  chunk_count: number;
+  status: string;
+}
+
 // Hook Return Types
 export interface UseChatReturn {
   messages: Message[];
@@ -34,14 +60,6 @@ export interface UseChatReturn {
   clearMessages: () => void;
 }
 
-export interface UseSessionsReturn {
-  sessions: Session[];
-  loading: boolean;
-  error: string | null;
-  loadSessions: () => Promise<void>;
-  createSession: (title?: string) => Promise<Session>;
-}
-
 // Component Props
 export interface HeaderProps {
   onNewChat: () => void;
@@ -49,13 +67,16 @@ export interface HeaderProps {
 }
 
 export interface SidebarProps {
-  sessions: Session[];
+  projects: Project[];
+  currentProjectId: string;
   currentSessionId: string;
-  onSessionSelect: (sessionId: string) => void;
-  onNewChat: () => void;
+  sessions: Record<string, Session[]>;
+  onProjectSelect: (projectId: string) => void;
+  onSessionSelect: (sessionId: string, projectId: string) => void;
+  onNewProject: (name: string, desc: string) => void;
+  onNewChat: (projectId: string) => void;
   onDeleteSession: (sessionId: string) => void;
-  studyMode: boolean;
-  onToggleStudyMode: () => void;
+  onDeleteProject: (projectId: string) => void;
 }
 
 export interface MessageBubbleProps {
@@ -64,78 +85,7 @@ export interface MessageBubbleProps {
 
 export interface ChatInterfaceProps {
   sessionId: string;
-  onNewMessage: () => void;
-  onNewChat: () => void;
-  onToggleSidebar: () => void;
-  studyMode?: boolean;
-}
-
-// Study Feature Types
-export interface StudyDocument {
-  id: string;
-  user_id: string;
-  filename: string;
-  file_type: string;
-  created_at: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface StudyUploadResponse {
-  document_id: string;
-  filename: string;
-  chunk_count: number;
-  status: string;
-}
-
-export interface StudyResponse {
-  response: string;
-  agent: string;
-  model: string;
-  has_context: boolean;
-}
-
-export interface QuizQuestion {
-  question: string;
-  options: string[];
-  correct_answer: string;
-  explanation: string;
-}
-
-export interface QuizResponse {
-  topic: string;
-  questions: QuizQuestion[];
-}
-
-export interface SummaryResponse {
-  topic: string;
-  summary: string;
-}
-
-export interface StudyContext {
-  id: string;
-  user_id: string;
-  topic: string;
-  summary: string;
-  key_concepts: string[];
-  weak_areas: string[];
-  last_studied: string;
-}
-
-export interface UseStudyReturn {
-  documents: StudyDocument[];
-  loading: boolean;
-  uploading: boolean;
-  error: string | null;
-  loadDocuments: () => Promise<void>;
-  uploadDocument: (file: File) => Promise<StudyUploadResponse | null>;
-  deleteDocument: (documentId: string) => Promise<boolean>;
-  studyChat: (message: string, topic?: string) => Promise<StudyResponse | null>;
-  generateQuiz: (topic: string, numQuestions?: number) => Promise<QuizResponse | null>;
-  summarizeTopic: (topic: string) => Promise<SummaryResponse | null>;
-}
-
-export interface StudyPanelProps {
-  sessionId: string;
+  projectId: string;
   onNewMessage: () => void;
   onNewChat: () => void;
   onToggleSidebar: () => void;

@@ -1,7 +1,14 @@
+"""
+graph.py — AgentGraph: routes messages through Supervisor → Specialist.
+
+Every chat now passes project_id so that:
+  1. Project memory context is injected as a system prompt prefix
+  2. Both CoderAgent and ResearcherAgent can RAG-search project documents
+"""
+
+from typing import Any, Dict, List, Optional
 from app.agents.supervisor import SupervisorAgent
 from app.agents.workers import CoderAgent, ResearcherAgent, VerifierAgent
-from app.agents.study_agent import StudyAgent
-from typing import Any, Dict, List, Optional
 
 
 class AgentGraph:
@@ -10,104 +17,41 @@ class AgentGraph:
         self.coder = CoderAgent()
         self.researcher = ResearcherAgent()
         self.verifier = VerifierAgent()
-        self.study = StudyAgent()
 
     async def run(
         self,
-        messages: List[Dict[str, str]],
+        messages: List[Dict],
         session_id: str,
-        user_id: str = "default_user",
-        max_iterations: int = 5,
-        use_rag: bool = False
+        project_id: str = "",
+        project_context: str = "",
     ) -> Dict[str, Any]:
         """
-        Execute the agent workflow.
-
-        Args:
-            messages: Conversation history
-            session_id: Current session ID
-            user_id: User ID for RAG context
-            max_iterations: Max routing iterations
-            use_rag: Whether to use RAG (study mode)
+        Route the conversation to the right agent and return:
+          { response, agent_used, model, session_id }
         """
-        iteration = 0
-        conversation = messages.copy()
+        # Supervisor decides which agent handles this message
+        decision = self.supervisor.route(messages)
 
-        # If RAG is enabled, use study agent directly
-        if use_rag:
-            result = await self.study.process(
-                messages=conversation,
-                user_id=user_id,
-                include_rag=True
-            )
-            return {
-                "response": result["response"],
-                "agent_used": result["agent"],
-                "model": result["model"],
-                "iterations": 1,
-                "has_context": result.get("has_context", False)
-            }
+        kwargs = dict(
+            messages=messages,
+            project_id=project_id,
+            project_context=project_context,
+        )
 
-        while iteration < max_iterations:
-            iteration += 1
-
-            # Supervisor decides next action
-            next_agent = await self.supervisor.route(conversation)
-
-            print(f"Iteration {iteration}: Routing to {next_agent}")
-
-            if next_agent == "FINISH":
-                # Return the last assistant message
-                for msg in reversed(conversation):
-                    if msg["role"] == "assistant":
-                        return {
-                            "response": msg["content"],
-                            "agent_used": "supervisor",
-                            "model": "llama-3.3-70b",
-                            "iterations": iteration
-                        }
-                break
-
-            # Execute the selected agent
-            result: Dict[str, Any]
-            if next_agent == "CODER":
-                result = await self.coder.process(conversation)
-            elif next_agent == "RESEARCHER":
-                result = await self.researcher.process(conversation)
-            elif next_agent == "VERIFIER":
-                result = await self.verifier.process(conversation)
-            elif next_agent == "STUDY":
-                result = await self.study.process(conversation, user_id, include_rag=True)
-            else:
-                break
-
-            # Add agent response to conversation
-            conversation.append({
-                "role": "assistant",
-                "content": str(result["response"])
-            })
-
-            # Return immediately after first agent response (simplified flow)
-            return {
-                "response": result["response"],
-                "agent_used": result["agent"],
-                "model": result["model"],
-                "iterations": iteration
-            }
-
-        # Fallback: return last response
-        for msg in reversed(conversation):
-            if msg["role"] == "assistant":
-                return {
-                    "response": msg["content"],
-                    "agent_used": "unknown",
-                    "model": "unknown",
-                    "iterations": iteration
-                }
+        if decision == "CODER":
+            result = await self.coder.process(**kwargs)
+        elif decision == "VERIFIER":
+            result = await self.verifier.process(**kwargs)
+        elif decision == "FINISH":
+            # Simple chitchat — use Coder (Groq) for speed
+            result = await self.coder.process(**kwargs)
+        else:
+            # RESEARCHER (default)
+            result = await self.researcher.process(**kwargs)
 
         return {
-            "response": "I apologize, but I couldn't process your request.",
-            "agent_used": "error",
-            "model": "none",
-            "iterations": iteration
+            "response": result["response"],
+            "agent_used": result["agent"],
+            "model": result["model"],
+            "session_id": session_id,
         }

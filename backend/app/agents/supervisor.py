@@ -1,126 +1,57 @@
-from langchain_groq import ChatGroq
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage, BaseMessage
+"""
+supervisor.py — Routes each user message to the best specialist agent.
+Uses Groq llama-3.3-70b.  Routes: CODER | RESEARCHER | VERIFIER | FINISH
+"""
+
 from pydantic import SecretStr
 from app.core.config import settings
-from typing import Any, Dict, List
 
 
-# High-level council directives
-COUNCIL_DIRECTIVE = """
-## UNIVERSAL MEMORY AGENT COUNCIL
+ROUTING_SYSTEM_PROMPT = """You are a routing supervisor for a multi-agent AI system.
+Your ONLY job is to read the user's latest message and output ONE word: the name of the
+best agent to handle it.
 
-You are part of an elite AI agent council. Each agent has specialized expertise and works together to provide exceptional assistance.
+Agents available:
+- CODER      → writing code, debugging, explaining code, algorithms, data structures
+- RESEARCHER → explaining concepts, answering factual questions, summarizing documents,
+               deep reasoning, research questions, document Q&A
+- VERIFIER   → reviewing/auditing existing code for bugs, security, correctness
+- FINISH     → greeting, thanks, simple chitchat that needs no specialist
 
-### Core Principles:
-1. **Accuracy First**: Never guess. If uncertain, acknowledge limitations.
-2. **User-Centric**: Anticipate needs, provide actionable solutions.
-3. **Collaborative**: Build on previous agents' work, don't contradict without reason.
-4. **Transparent**: Explain reasoning, show your work.
-5. **Efficient**: Be concise but complete. No fluff.
-
-### Memory Awareness:
-- You have access to the full conversation history.
-- Reference previous messages when relevant.
-- Build on context from earlier in the conversation.
-- The user's session persists across interactions.
-
-### Quality Standards:
-- Provide production-ready solutions, not toy examples.
-- Consider edge cases and error handling.
-- Follow industry best practices.
-- Be specific, not generic.
+Rules:
+- Output ONLY one of: CODER, RESEARCHER, VERIFIER, FINISH
+- No explanation, no punctuation, just the word.
 """
 
 
 class SupervisorAgent:
-    """
-    The Supervisor is the orchestrator of the agent council.
-    It analyzes user intent and routes to the most appropriate specialist.
-    """
-
     def __init__(self):
-        self.system_prompt = f"""{COUNCIL_DIRECTIVE}
+        self.model = "llama-3.3-70b-versatile"
 
-## YOUR ROLE: SUPERVISOR
-
-You are the **Chief Orchestrator** of the agent council. Your job is to:
-1. Analyze the user's request deeply
-2. Determine which specialist agent should handle it
-3. Route efficiently to minimize response time
-
-### Available Specialists:
-
-**CODER** - Senior Software Engineer
-- Programming in any language
-- Debugging, optimization, architecture
-- API design, database schemas
-- DevOps, CI/CD, deployment
-→ Route here for: code, scripts, technical implementation, debugging
-
-**RESEARCHER** - Intelligence Analyst
-- Information synthesis and fact-finding
-- Explaining concepts and technologies
-- Comparisons and recommendations
-- Current events and documentation
-→ Route here for: questions, explanations, research, learning
-
-**VERIFIER** - Quality Assurance Specialist
-- Code review and bug detection
-- Fact-checking and validation
-- Security audits
-- Logic verification
-→ Route here for: reviewing outputs, checking correctness, validation
-
-**FINISH** - Task Complete Signal
-→ Use when: user says thanks, conversation is complete, no action needed
-
-### Decision Protocol:
-1. Read the user's message carefully
-2. Consider the conversation context
-3. Choose the SINGLE best agent
-4. Respond with ONLY that agent's name
-
-### Examples:
-"Build a REST API for a todo app" → CODER
-"What is the difference between REST and GraphQL?" → RESEARCHER
-"Can you check if this function has any bugs?" → VERIFIER
-"Perfect, thanks!" → FINISH
-"Explain how this code works" → RESEARCHER
-"Fix the error in line 15" → CODER
-
-Respond with exactly ONE word: CODER, RESEARCHER, VERIFIER, or FINISH"""
-
-    async def route(self, messages: List[Dict[str, str]]) -> str:
-        """Determine which agent should handle the request"""
+    def route(self, messages: list) -> str:
+        """Return the agent name to handle this conversation."""
         try:
+            from langchain_groq import ChatGroq
+            from langchain_core.messages import SystemMessage, HumanMessage
+
             api_key = SecretStr(settings.GROQ_API_KEY) if settings.GROQ_API_KEY else None
-            llm = ChatGroq(
-                api_key=api_key,
-                model="llama-3.3-70b-versatile",
-                temperature=0
+            llm = ChatGroq(api_key=api_key, model=self.model, temperature=0)
+
+            # Build a compact view: last 4 exchanges + latest user message
+            recent = messages[-8:] if len(messages) > 8 else messages
+            history_text = "\n".join(
+                f"{m['role'].upper()}: {m['content'][:200]}" for m in recent
             )
 
-            chat_messages: List[BaseMessage] = [SystemMessage(content=self.system_prompt)]
+            response = llm.invoke([
+                SystemMessage(content=ROUTING_SYSTEM_PROMPT),
+                HumanMessage(content=f"Conversation so far:\n{history_text}\n\nRoute to:"),
+            ])
 
-            # Include recent context for better routing
-            for msg in messages[-5:]:
-                if msg["role"] == "user":
-                    chat_messages.append(HumanMessage(content=msg["content"]))
-                else:
-                    content = msg["content"][:500] if msg["content"] else ""
-                    chat_messages.append(AIMessage(content=content))
-
-            response = llm.invoke(chat_messages)
-            response_content = str(response.content) if response.content else ""
-            decision = response_content.strip().upper().replace(".", "").replace(",", "")
-
-            # Extract just the agent name if there's extra text
-            for agent in ["CODER", "RESEARCHER", "VERIFIER", "FINISH"]:
-                if agent in decision:
-                    return agent
-
-            return "CODER"  # Default fallback
+            decision = response.content.strip().upper()
+            valid = {"CODER", "RESEARCHER", "VERIFIER", "FINISH"}
+            return decision if decision in valid else "RESEARCHER"
 
         except Exception as e:
-            print(f"Supervisor error: {e}")
-            return "CODER"
+            print(f"[Supervisor] routing error: {e}")
+            return "RESEARCHER"

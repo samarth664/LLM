@@ -1,46 +1,26 @@
-import { useState, useEffect, useCallback } from 'react';
+// useSessions is no longer used by App.tsx (replaced by per-project session loading).
+// Kept as a utility hook for legacy compatibility.
+import { useState, useCallback } from 'react';
 import { api } from '../api/client';
-import type { Session, UseSessionsReturn } from '../types';
+import type { Session } from '../types';
 
-export function useSessions(userId: string = 'default_user'): UseSessionsReturn {
+export function useSessions(projectId: string) {
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadSessions = useCallback(async (): Promise<void> => {
+    if (!projectId) return;
     try {
       setLoading(true);
-      const data = await api.getSessions(userId);
+      const data = await api.getProjectSessions(projectId);
       setSessions(data);
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      setError(errorMessage);
+      setError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
       setLoading(false);
     }
-  }, [userId]);
+  }, [projectId]);
 
-  useEffect(() => {
-    loadSessions();
-  }, [loadSessions]);
-
-  const createSession = async (title?: string): Promise<Session> => {
-    try {
-      const newSession = await api.createSession(userId, title);
-      setSessions(prev => [newSession, ...prev]);
-      return newSession;
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Unknown error';
-      setError(errorMessage);
-      throw err;
-    }
-  };
-
-  return {
-    sessions,
-    loading,
-    error,
-    loadSessions,
-    createSession
-  };
+  return { sessions, loading, error, loadSessions };
 }

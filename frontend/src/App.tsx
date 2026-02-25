@@ -1,43 +1,115 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import ChatInterface from './components/ChatInterface';
-import StudyPanel from './components/StudyPanel';
 import Sidebar from './components/Sidebar';
-import { useSessions } from './hooks/useSessions';
 import { api } from './api/client';
+import type { Project, Session } from './types';
+
+const USER_ID = 'default_user';
 
 function App() {
-  const [currentSessionId, setCurrentSessionId] = useState<string>(crypto.randomUUID());
-  const [studyMode, setStudyMode] = useState<boolean>(false);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [sessions, setSessions] = useState<Record<string, Session[]>>({});
+  const [currentProjectId, setCurrentProjectId] = useState<string>('');
+  const [currentSessionId, setCurrentSessionId] = useState<string>('');
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
-  const { sessions, loadSessions } = useSessions();
 
-  const handleToggleSidebar = (): void => {
-    setSidebarOpen(prev => !prev);
+  // ── Load projects on mount ──────────────────────────────────────────────
+  const loadProjects = useCallback(async () => {
+    try {
+      const ps = await api.getProjects(USER_ID);
+      setProjects(ps);
+
+      // Auto-select the first project
+      if (ps.length > 0 && !currentProjectId) {
+        const firstId = ps[0].id;
+        setCurrentProjectId(firstId);
+        await loadSessionsForProject(firstId);
+      }
+    } catch (err) {
+      console.error('Failed to load projects:', err);
+    }
+  }, [currentProjectId]);
+
+  useEffect(() => {
+    loadProjects();
+  }, []);
+
+  // ── Load sessions for a project ─────────────────────────────────────────
+  const loadSessionsForProject = async (projectId: string) => {
+    try {
+      const sess = await api.getProjectSessions(projectId);
+      setSessions(prev => ({ ...prev, [projectId]: sess }));
+    } catch (err) {
+      console.error('Failed to load sessions:', err);
+    }
   };
 
-  const handleNewChat = (): void => {
-    const newSessionId = crypto.randomUUID();
-    setCurrentSessionId(newSessionId);
+  // ── Project actions ─────────────────────────────────────────────────────
+  const handleNewProject = async (name: string, desc: string) => {
+    try {
+      const project = await api.createProject(USER_ID, name, desc);
+      setProjects(prev => [project, ...prev]);
+      setCurrentProjectId(project.id);
+      setSessions(prev => ({ ...prev, [project.id]: [] }));
+      setCurrentSessionId(crypto.randomUUID());
+    } catch (err) {
+      console.error('Failed to create project:', err);
+    }
   };
 
-  const handleNewMessage = (): void => {
-    loadSessions();
+  const handleDeleteProject = async (projectId: string) => {
+    try {
+      await api.deleteProject(projectId);
+      const remaining = projects.filter(p => p.id !== projectId);
+      setProjects(remaining);
+      setSessions(prev => { const n = { ...prev }; delete n[projectId]; return n; });
+      if (currentProjectId === projectId) {
+        const next = remaining[0];
+        if (next) {
+          setCurrentProjectId(next.id);
+          await loadSessionsForProject(next.id);
+        } else {
+          setCurrentProjectId('');
+          setCurrentSessionId('');
+        }
+      }
+    } catch (err) {
+      console.error('Failed to delete project:', err);
+    }
   };
 
-  const handleToggleStudyMode = (): void => {
-    setStudyMode(prev => !prev);
+  // ── Session actions ─────────────────────────────────────────────────────
+  const handleNewChat = async (projectId?: string) => {
+    const pid = projectId || currentProjectId;
+    if (!pid) return;
+    setCurrentProjectId(pid);
+    if (!sessions[pid]) await loadSessionsForProject(pid);
+    setCurrentSessionId(crypto.randomUUID());
   };
 
-  const handleDeleteSession = async (sessionId: string): Promise<void> => {
+  const handleSessionSelect = async (sessionId: string, projectId: string) => {
+    setCurrentProjectId(projectId);
+    setCurrentSessionId(sessionId);
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
     try {
       await api.deleteSession(sessionId);
-      loadSessions();
-      // If we deleted the current session, start a new one
-      if (sessionId === currentSessionId) {
-        handleNewChat();
+      // Refresh sessions for all projects
+      for (const pid of Object.keys(sessions)) {
+        await loadSessionsForProject(pid);
       }
-    } catch (error) {
-      console.error('Failed to delete session:', error);
+      if (sessionId === currentSessionId) {
+        setCurrentSessionId(crypto.randomUUID());
+      }
+    } catch (err) {
+      console.error('Failed to delete session:', err);
+    }
+  };
+
+  const handleNewMessage = async () => {
+    if (currentProjectId) {
+      await loadSessionsForProject(currentProjectId);
     }
   };
 
@@ -45,30 +117,29 @@ function App() {
     <div className="flex h-screen bg-gray-100">
       {sidebarOpen && (
         <Sidebar
-          sessions={sessions}
+          projects={projects}
+          currentProjectId={currentProjectId}
           currentSessionId={currentSessionId}
-          onSessionSelect={setCurrentSessionId}
+          sessions={sessions}
+          onProjectSelect={async (pid) => {
+            setCurrentProjectId(pid);
+            if (!sessions[pid]) await loadSessionsForProject(pid);
+            setCurrentSessionId(crypto.randomUUID());
+          }}
+          onSessionSelect={(sid, pid) => handleSessionSelect(sid, pid)}
+          onNewProject={handleNewProject}
           onNewChat={handleNewChat}
           onDeleteSession={handleDeleteSession}
-          studyMode={studyMode}
-          onToggleStudyMode={handleToggleStudyMode}
+          onDeleteProject={handleDeleteProject}
         />
       )}
-      {studyMode ? (
-        <StudyPanel
-          sessionId={currentSessionId}
-          onNewMessage={handleNewMessage}
-          onNewChat={handleNewChat}
-          onToggleSidebar={handleToggleSidebar}
-        />
-      ) : (
-        <ChatInterface
-          sessionId={currentSessionId}
-          onNewMessage={handleNewMessage}
-          onNewChat={handleNewChat}
-          onToggleSidebar={handleToggleSidebar}
-        />
-      )}
+      <ChatInterface
+        sessionId={currentSessionId}
+        projectId={currentProjectId}
+        onNewMessage={handleNewMessage}
+        onNewChat={() => handleNewChat()}
+        onToggleSidebar={() => setSidebarOpen(prev => !prev)}
+      />
     </div>
   );
 }

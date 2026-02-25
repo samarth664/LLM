@@ -1,5 +1,9 @@
 from pydantic_settings import BaseSettings
 from typing import List, Optional
+from pathlib import Path
+
+# Project root is two levels up from this file (backend/app/core/config.py)
+ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
 
 class Settings(BaseSettings):
@@ -30,8 +34,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
 
     class Config:
-        env_file = ".env"
+        env_file = str(ROOT_ENV)
         case_sensitive = True
+        extra = "ignore"
 
 
 settings = Settings()
